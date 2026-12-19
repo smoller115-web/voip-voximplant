@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Звонилка Voximplant</title>
+<style>
+  :root{ --bg:#faf9f7; --fg:#1b1a17; --muted:#6c675c; --accent:#1f6f54; --border:#dcd7cc; --danger:#c0392b; }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#15140f; --fg:#f1efe8; --muted:#a39d8c; --accent:#5fd3a7; --border:#352f23; --danger:#e57468; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:1.5rem}
+  .card{max-width:380px;width:100%;border:1px solid var(--border);border-radius:14px;padding:2rem}
+  h1{font-size:1.2rem;margin:0 0 .3rem}
+  p.lead{color:var(--muted);margin:0 0 1.3rem;font-size:.88rem;line-height:1.5}
+  label{display:block;font-size:.8rem;color:var(--muted);margin-bottom:.3rem}
+  input{width:100%;padding:.6rem .7rem;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--fg);font:inherit;margin-bottom:1rem}
+  button{padding:.65rem 1rem;border:none;border-radius:8px;font-weight:600;font:inherit;cursor:pointer}
+  #callBtn{background:var(--accent);color:#06251a;width:100%}
+  #hangupBtn{background:var(--danger);color:#2a0b07;width:100%;display:none}
+  #status{margin-top:1rem;font-size:.85rem;color:var(--muted)}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Исходящий звонок (Voximplant)</h1>
+    <p class="lead">Звонок идёт через браузер, без SIM-карты в устройстве, с вашего привязанного и верифицированного номера.</p>
+    <label for="to">Номер назначения</label>
+    <input id="to" type="tel" placeholder="+79991234567">
+    <button id="callBtn">Позвонить</button>
+    <button id="hangupBtn">Положить трубку</button>
+    <div id="status">Подключение…</div>
+  </div>
+
+  <!-- Voximplant Web SDK -->
+  <script src="https://cdn.jsdelivr.net/npm/voximplant-websdk@4.14.0-3018/voximplant.min.js"></script>
+  <script src="md5.js"></script>
+  <script>
+    const statusEl = document.getElementById('status');
+    const callBtn = document.getElementById('callBtn');
+    const hangupBtn = document.getElementById('hangupBtn');
+    const toInput = document.getElementById('to');
+    let client, activeCall;
+
+    function toggleButtons(inCall) {
+      callBtn.style.display = inCall ? 'none' : 'block';
+      hangupBtn.style.display = inCall ? 'block' : 'none';
+    }
+
+    async function init() {
+      try {
+        const res = await fetch('/api/login-info');
+        const { fullUsername, password } = await res.json();
+
+        client = VoxImplant.getInstance();
+        await client.init({ micRequired: true });
+
+        client.on(VoxImplant.Events.ConnectionEstablished, async () => {
+          try {
+            // one-time-key логин: пароль не передаётся по сети как есть —
+            // вычисляется HMAC-подобный хэш на основе одноразового ключа
+            const { key } = await client.requestOneTimeLoginKey(fullUsername);
+            const passwordHash = md5(`${fullUsername}:voximplant.com:${password}`);
+            const answer = md5(`${key}|${passwordHash}`);
+            await client.loginWithOneTimeKey(fullUsername, answer);
+            statusEl.textContent = 'Готово к звонку.';
+          } catch (err) {
+            statusEl.textContent = 'Ошибка логина: ' + (err.message || err);
+          }
+        });
+
+        client.on(VoxImplant.Events.ConnectionFailed, () => {
+          statusEl.textContent = 'Не удалось подключиться к Voximplant.';
+        });
+
+        client.on(VoxImplant.Events.IncomingCall, (e) => {
+          activeCall = e.call;
+          activeCall.answer();
+          wireCallEvents(activeCall);
+          toggleButtons(true);
+          statusEl.textContent = 'Входящий звонок…';
+        });
+
+        await client.connect();
+      } catch (err) {
+        statusEl.textContent = 'Не удалось инициализировать SDK: ' + (err.message || err);
+      }
+    }
+
+    function wireCallEvents(call) {
+      call.on(VoxImplant.CallEvents.Connected, () => { statusEl.textContent = 'Соединено.'; });
+      call.on(VoxImplant.CallEvents.Disconnected, () => {
+        statusEl.textContent = 'Звонок завершён.';
+        toggleButtons(false);
+      });
+      call.on(VoxImplant.CallEvents.Failed, (e) => {
+        statusEl.textContent = 'Звонок не состоялся: ' + (e.reason || '');
+        toggleButtons(false);
+      });
+    }
+
+    callBtn.addEventListener('click', () => {
+      const to = toInput.value.trim();
+      if (!to) { statusEl.textContent = 'Введите номер.'; return; }
+      statusEl.textContent = 'Звоним…';
+      // Номер назначения передаётся как "number" — его читает VoxEngine-сценарий
+      // (event.destination) и поднимает исходящий вызов на ТСОП с вашим
+      // привязанным Caller ID.
+      activeCall = client.call({ number: to });
+      wireCallEvents(activeCall);
+      toggleButtons(true);
+    });
+
+    hangupBtn.addEventListener('click', () => {
+      if (activeCall) activeCall.hangup();
+    });
+
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "voip-voximplant",
+  "version": "1.0.0",
+  "description": "Браузерная звонилка на Voximplant: звонок с верифицированного российского номера, без физической или виртуальной SIM-карты",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "dotenv": "^16.4.5",
+    "jsonwebtoken": "^9.0.2",
+    "node-fetch": "^2.7.0"
+  }
+}
